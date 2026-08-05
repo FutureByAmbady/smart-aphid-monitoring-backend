@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Virtual environment
+venv/
+.env
+
+# YOLO training outputs
+runs/
+
+# Runtime folders
+uploads/*
+results/*
+
+# Keep folders
+!uploads/.gitkeep
+!results/.gitkeep
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
