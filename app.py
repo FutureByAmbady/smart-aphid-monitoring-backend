@@ -37,6 +37,7 @@ def home():
 
 @app.post("/detect")
 async def detect(file: UploadFile = File(...)):
+    print("========== DETECT REQUEST RECEIVED ==========")
 
     uid = str(uuid.uuid4())
 
@@ -45,10 +46,16 @@ async def detect(file: UploadFile = File(...)):
         uid + ".jpg"
     )
 
+    print("Saving uploaded image...")
+
     with open(input_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
 
+    print("Image saved successfully.")
+
     start = time.time()
+
+    print("Running YOLO model...")
 
     results = model.predict(
         source=input_path,
@@ -56,9 +63,13 @@ async def detect(file: UploadFile = File(...)):
         save=False
     )
 
+    print("YOLO prediction finished.")
+
     result = results[0]
 
     count = len(result.boxes)
+
+    print("Boxes detected:", count)
 
     annotated = result.plot()
 
@@ -69,30 +80,29 @@ async def detect(file: UploadFile = File(...)):
 
     import cv2
 
+    print("Saving annotated image...")
+
     cv2.imwrite(output_path, annotated)
+
+    print("Annotated image saved.")
 
     elapsed = (time.time() - start) * 1000
 
     confidences = []
 
     for b in result.boxes:
-
         confidences.append(float(b.conf))
 
     avg_conf = 0
 
     if len(confidences):
-
         avg_conf = sum(confidences) / len(confidences)
 
+    print("Returning response.")
+
     return {
-
         "count": count,
-
         "confidence": round(avg_conf, 3),
-
         "processing_time_ms": round(elapsed, 2),
-
         "image": f"/results/{uid}.jpg"
-
     }
