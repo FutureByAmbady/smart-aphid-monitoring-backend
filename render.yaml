@@ -1,0 +1,34 @@
+services:
+  - type: web
+    name: smart-insect-backend
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: ENABLE_YOLO_DETECTION
+        value: "false"
+      - key: ENABLE_OPENCV_DETECTION
+        value: "true"
+      - key: YELLOW_SHEET_PREPROCESSING
+        value: "true"
+      - key: OPENCV_CROP_CLASSIFIER
+        value: "auto"
+      - key: SUPABASE_BUCKET
+        value: "monitoring-images"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_KEY
+        sync: false
+      - key: IMAGE_SUPABASE_URL
+        sync: false
+      - key: IMAGE_SUPABASE_SECRET_KEY
+        sync: false
+      - key: WIND_SUPABASE_URL
+        sync: false
+      - key: WIND_SUPABASE_SECRET_KEY
+        sync: false
+      - key: DEVELOPER_MODE_SUPABASE_URL
+        sync: false
+      - key: DEVELOPER_MODE_SUPABASE_SECRET_KEY
+        sync: false

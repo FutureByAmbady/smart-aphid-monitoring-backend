@@ -24,3 +24,6 @@ results/*
 # OS
 .DS_Store
 Thumbs.db
+
+# Pending derivative uploads and per-image runtime metadata
+thumbnail_jobs/
