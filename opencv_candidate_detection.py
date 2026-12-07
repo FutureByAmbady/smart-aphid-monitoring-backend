@@ -44,7 +44,7 @@ _CLASSICAL_CONFIG: dict[str, Any] = {
     "crease_aspect_ratio": 2.0,
     "crease_max_fill": 0.28,
     "small_area_px": 40,
-    "crop_classifier_threshold": 0.40,
+    "crop_classifier_threshold": 0.30,
     "draw_tiny": False,
     "large_color": (0, 0, 255),
     "small_color": (255, 120, 0),
@@ -465,6 +465,24 @@ def draw(
     return annotated
 
 
+def normalize_sheet_illumination(
+    sheet_bgr: np.ndarray,
+    target_bg_gray: float = 175.0,
+) -> np.ndarray:
+    """Flat-field uneven/dim sticky-sheet lighting toward canonical brightness."""
+    gray = cv2.cvtColor(sheet_bgr, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    bg_gray = cv2.medianBlur(
+        gray.astype(np.uint8),
+        _CLASSICAL_CONFIG["median_blur_kernel"],
+    ).astype(np.float32)
+    gain = np.where(
+        bg_gray >= 55.0,
+        np.clip(target_bg_gray / np.maximum(bg_gray, 55.0), 0.75, 2.5),
+        1.0,
+    )
+    return np.clip(sheet_bgr.astype(np.float32) * gain[:, :, None], 0, 255).astype(np.uint8)
+
+
 def run_classical_opencv_detection(
     input_path: str | Path,
     output_path: str | Path,
@@ -484,19 +502,20 @@ def run_classical_opencv_detection(
         raise ValueError(f"Unsupported image channel layout: {source}")
 
     sheet = crop_yellow_sheet(image)
-    detections, mask = detect_candidates(sheet, _CLASSICAL_CONFIG)
-    detections = classify(detections, _CLASSICAL_CONFIG, sheet.shape[1])
+    normalized_sheet = normalize_sheet_illumination(sheet)
+    detections, mask = detect_candidates(normalized_sheet, _CLASSICAL_CONFIG)
+    detections = classify(detections, _CLASSICAL_CONFIG, normalized_sheet.shape[1])
 
     avg_confidence = 0.0
     if crop_classifier_enabled():
         confirmed = [d for d in detections if d["category"] in ("large", "small")]
         if confirmed:
-            gray = cv2.cvtColor(sheet, cv2.COLOR_BGR2GRAY)
+            gray = cv2.cvtColor(normalized_sheet, cv2.COLOR_BGR2GRAY)
             bg = cv2.medianBlur(gray, _CLASSICAL_CONFIG["median_blur_kernel"])
             diff_map = cv2.subtract(bg, gray)
-            probs = score_candidate_crops(sheet, diff_map, mask, confirmed)
+            probs = score_candidate_crops(normalized_sheet, diff_map, mask, confirmed)
             if probs is not None:
-                thresh = float(_CLASSICAL_CONFIG.get("crop_classifier_threshold", 0.40))
+                thresh = float(_CLASSICAL_CONFIG.get("crop_classifier_threshold", 0.30))
                 kept_probs = []
                 for det, prob in zip(confirmed, probs):
                     det["insect_probability"] = round(prob, 3)
