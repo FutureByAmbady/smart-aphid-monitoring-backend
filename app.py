@@ -1,4 +1,4 @@
-from fastapi import FastAPI, UploadFile, File, HTTPException, Query
+from fastapi import FastAPI, UploadFile, File, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -2075,9 +2075,28 @@ def device_developer_mode(device_id: str):
     row = _confirmed_developer_mode(device_id)
     return {"device_id": device_id, "developer_mode": row["developer_mode"]}
 
-@app.get("/health")
-def health():
-    """Lightweight liveness/readiness contract for browser and deployment checks."""
+@app.api_route("/health", methods=["GET", "POST"])
+async def health(request: Request):
+    """Lightweight liveness/readiness contract and Supabase webhook wakeup target."""
+    if request.method == "POST":
+        try:
+            payload = await request.json()
+            record = payload.get("record") if isinstance(payload, dict) else None
+            if isinstance(record, dict):
+                candidate_path = record.get("name") or ""
+                if not candidate_path and record.get("original_image_url"):
+                    base = urlsplit(public_url(""))
+                    parsed = urlsplit(str(record["original_image_url"]))
+                    if (
+                        parsed.scheme == base.scheme
+                        and parsed.netloc == base.netloc
+                        and parsed.path.startswith(base.path)
+                    ):
+                        candidate_path = unquote(parsed.path[len(base.path):])
+                if candidate_path and is_original_image(candidate_path):
+                    enqueue_processing_source(candidate_path)
+        except Exception:
+            pass
     return {
         "status": "ok",
         "service": "smart-aphid-monitoring-api",
