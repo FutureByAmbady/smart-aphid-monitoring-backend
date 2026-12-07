@@ -76,7 +76,7 @@ def crop_yellow_sheet(image):
     hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
     # Higher saturation separates the sheet from yellow-cast metal/background.
     # These are segmentation parameters, not YOLO detection thresholds.
-    mask = cv2.inRange(hsv, np.array([15, 120, 50], dtype=np.uint8),
+    mask = cv2.inRange(hsv, np.array([15, 120, 75], dtype=np.uint8),
                        np.array([45, 255, 255], dtype=np.uint8))
     if cv2.countNonZero(mask) < sh * sw * 0.05:
         LOGGER.warning("Insufficient yellow-sheet evidence; using original image")

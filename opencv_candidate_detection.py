@@ -476,8 +476,8 @@ def normalize_sheet_illumination(
         _CLASSICAL_CONFIG["median_blur_kernel"],
     ).astype(np.float32)
     gain = np.where(
-        bg_gray >= 55.0,
-        np.clip(target_bg_gray / np.maximum(bg_gray, 55.0), 0.75, 2.5),
+        bg_gray >= 75.0,
+        np.clip(target_bg_gray / np.maximum(bg_gray, 75.0), 0.75, 2.2),
         1.0,
     )
     return np.clip(sheet_bgr.astype(np.float32) * gain[:, :, None], 0, 255).astype(np.uint8)
