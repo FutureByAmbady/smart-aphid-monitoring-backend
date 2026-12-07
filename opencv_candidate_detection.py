@@ -11,7 +11,11 @@ from typing import Any
 import cv2
 import numpy as np
 from image_preprocessing import crop_yellow_sheet
-from insect_crop_classifier import crop_classifier_enabled, score_candidate_crops
+from insect_crop_classifier import (
+    crop_classifier_enabled,
+    extract_candidate_crop_and_features,
+    score_candidate_crops,
+)
 
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -469,17 +473,16 @@ def normalize_sheet_illumination(
     sheet_bgr: np.ndarray,
     target_bg_gray: float = 175.0,
 ) -> np.ndarray:
-    """Flat-field uneven/dim sticky-sheet lighting toward canonical brightness."""
+    """Smoothly flat-field uneven/dim sticky-sheet lighting toward canonical brightness."""
     gray = cv2.cvtColor(sheet_bgr, cv2.COLOR_BGR2GRAY).astype(np.float32)
     bg_gray = cv2.medianBlur(
         gray.astype(np.uint8),
         _CLASSICAL_CONFIG["median_blur_kernel"],
     ).astype(np.float32)
-    gain = np.where(
-        bg_gray >= 75.0,
-        np.clip(target_bg_gray / np.maximum(bg_gray, 75.0), 0.75, 2.2),
-        1.0,
-    )
+    # Smoothly ramp gain from 1.0 in dark border regions (<=65) to avoid creating step edges.
+    weight = np.clip((bg_gray - 65.0) / 30.0, 0.0, 1.0)
+    raw_gain = np.clip(target_bg_gray / np.maximum(bg_gray, 65.0), 0.75, 2.0)
+    gain = 1.0 + weight * (raw_gain - 1.0)
     return np.clip(sheet_bgr.astype(np.float32) * gain[:, :, None], 0, 255).astype(np.uint8)
 
 
@@ -502,9 +505,20 @@ def run_classical_opencv_detection(
         raise ValueError(f"Unsupported image channel layout: {source}")
 
     sheet = crop_yellow_sheet(image)
+    raw_gray = cv2.cvtColor(sheet, cv2.COLOR_BGR2GRAY)
+    raw_bg = cv2.medianBlur(raw_gray, _CLASSICAL_CONFIG["median_blur_kernel"])
+    raw_diff = cv2.subtract(raw_bg, raw_gray)
+
     normalized_sheet = normalize_sheet_illumination(sheet)
     detections, mask = detect_candidates(normalized_sheet, _CLASSICAL_CONFIG)
     detections = classify(detections, _CLASSICAL_CONFIG, normalized_sheet.shape[1])
+
+    for det in detections:
+        if det["category"] in ("large", "small"):
+            raw_peak = int(raw_diff[det["y0"] : det["y1"] + 1, det["x0"] : det["x1"] + 1].max())
+            det["raw_peak_diff"] = raw_peak
+            if raw_peak < 14:
+                det["category"] = "debris"
 
     avg_confidence = 0.0
     if crop_classifier_enabled():
@@ -519,10 +533,15 @@ def run_classical_opencv_detection(
                 kept_probs = []
                 for det, prob in zip(confirmed, probs):
                     det["insect_probability"] = round(prob, 3)
-                    if prob < thresh:
+                    raw_peak = det.get("raw_peak_diff", 0)
+                    strong_compact = False
+                    if prob < thresh and det["category"] == "small" and raw_peak >= 55:
+                        _, geo = extract_candidate_crop_and_features(normalized_sheet, diff_map, mask, det)
+                        strong_compact = (geo[1] >= 0.45 and geo[2] >= 0.70 and geo[5] >= 0.22)
+                    if prob < thresh and not strong_compact:
                         det["category"] = "debris"
                     elif det["category"] == "small":
-                        kept_probs.append(prob)
+                        kept_probs.append(max(prob, thresh) if strong_compact else prob)
                 avg_confidence = sum(kept_probs) / len(kept_probs) if kept_probs else 0.0
 
     annotated = draw(sheet, detections, _CLASSICAL_CONFIG)
