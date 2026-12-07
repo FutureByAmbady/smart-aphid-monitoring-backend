@@ -60,6 +60,61 @@ def _dominant_band(values, fraction):
     return max(runs, key=lambda pair: pair[1] - pair[0]) if runs else None
 
 
+def _fit_trapezoid_corners(support, x1, x2, y1, y2, width, height, sw, sh):
+    """Fit slanted left/right yellow edges across rows when approxPolyDP has >4 vertices."""
+    span_y = y2 - y1
+    span_x = x2 - x1
+    if span_y < 20 or span_x < 20:
+        return None
+    pad_y = max(1, int(span_y * 0.08))
+    ys_fit, lx_fit, rx_fit = [], [], []
+    for y in range(y1 + pad_y, y2 - pad_y):
+        xs = np.flatnonzero(support[y, x1:x2])
+        if xs.size >= span_x * 0.5:
+            ys_fit.append(y)
+            lx_fit.append(x1 + int(xs[0]))
+            rx_fit.append(x1 + int(xs[-1]))
+    if len(ys_fit) < 10:
+        return None
+    ys_arr = np.array(ys_fit, dtype=np.float32)
+    l_slope, l_int = np.polyfit(ys_arr, np.array(lx_fit, dtype=np.float32), 1)
+    r_slope, r_int = np.polyfit(ys_arr, np.array(rx_fit, dtype=np.float32), 1)
+    # Only perspective-warp when side edges are genuinely slanted (trapezoidal).
+    if abs(l_slope) < 0.015 and abs(r_slope) < 0.015:
+        return None
+    inset_x = span_x * 0.012
+    tl = [l_slope * y1 + l_int + inset_x, float(y1)]
+    bl = [l_slope * y2 + l_int + inset_x, float(y2)]
+    tr = [r_slope * y1 + r_int - inset_x, float(y1)]
+    br = [r_slope * y2 + r_int - inset_x, float(y2)]
+    if min(tr[0] - tl[0], br[0] - bl[0]) < span_x * 0.5:
+        return None
+    corners = np.array([tl, tr, br, bl], dtype=np.float32)
+    if np.any(corners[:, 0] < -sw * 0.05) or np.any(corners[:, 0] > sw * 1.05):
+        return None
+    corners *= np.array([width / sw, height / sh], dtype=np.float32)
+    return corners
+
+
+def _warp_sheet_corners(image, corners):
+    """Warp four ordered sheet corners into an axis-aligned BGR sheet image."""
+    tl, tr, br, bl = corners
+    out_w = int(max(np.linalg.norm(br - bl), np.linalg.norm(tr - tl)))
+    out_h = int(max(np.linalg.norm(tr - br), np.linalg.norm(tl - bl)))
+    height, width = image.shape[:2]
+    if out_w <= 1 or out_h <= 1 or out_w * out_h >= width * height * 0.95:
+        return None
+    dest = np.array(
+        [[0, 0], [out_w - 1, 0], [out_w - 1, out_h - 1], [0, out_h - 1]],
+        dtype=np.float32,
+    )
+    transform = cv2.getPerspectiveTransform(corners, dest)
+    if not (np.isfinite(transform).all() and abs(np.linalg.det(transform)) > 1e-12):
+        return None
+    LOGGER.info("Yellow-sheet perspective crop: %sx%s", out_w, out_h)
+    return validate_image(cv2.warpPerspective(image, transform, (out_w, out_h)))
+
+
 def crop_yellow_sheet(image):
     """Find a coherent sheet; never infer from a resized output image.
 
@@ -121,18 +176,21 @@ def crop_yellow_sheet(image):
             try:
                 corners = order_points(approx.reshape(4, 2))
                 corners *= np.array([width / sw, height / sh], dtype=np.float32)
-                tl, tr, br, bl = corners
-                out_w = int(max(np.linalg.norm(br - bl), np.linalg.norm(tr - tl)))
-                out_h = int(max(np.linalg.norm(tr - br), np.linalg.norm(tl - bl)))
-                if out_w > 1 and out_h > 1 and out_w * out_h < width * height * 0.95:
-                    dest = np.array([[0, 0], [out_w - 1, 0],
-                                     [out_w - 1, out_h - 1], [0, out_h - 1]], dtype=np.float32)
-                    transform = cv2.getPerspectiveTransform(corners, dest)
-                    if np.isfinite(transform).all() and abs(np.linalg.det(transform)) > 1e-12:
-                        LOGGER.info("Yellow-sheet perspective crop: %sx%s", out_w, out_h)
-                        return validate_image(cv2.warpPerspective(image, transform, (out_w, out_h)))
+                warped = _warp_sheet_corners(image, corners)
+                if warped is not None:
+                    return warped
             except (ValueError, cv2.error):
                 LOGGER.warning("Invalid perspective corners; using sheet-band crop", exc_info=True)
+
+    # Fit slanted trapezoid side edges when roller curvature breaks 4-vertex approxPolyDP.
+    try:
+        trap_corners = _fit_trapezoid_corners(support, x1, x2, y1, y2, width, height, sw, sh)
+        if trap_corners is not None:
+            warped = _warp_sheet_corners(image, trap_corners)
+            if warped is not None:
+                return warped
+    except (ValueError, cv2.error, np.linalg.LinAlgError):
+        LOGGER.warning("Invalid trapezoid corners; using sheet-band crop", exc_info=True)
 
     # Small safety margin avoids shaving off boundary insects. No nonuniform
     # resizing or masking is applied to the original pixels in this path.
