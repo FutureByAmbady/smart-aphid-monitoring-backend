@@ -535,9 +535,12 @@ def run_classical_opencv_detection(
                     det["insect_probability"] = round(prob, 3)
                     raw_peak = det.get("raw_peak_diff", 0)
                     strong_compact = False
-                    if prob < thresh and det["category"] == "small" and raw_peak >= 55:
+                    if prob < thresh and raw_peak >= 48:
                         _, geo = extract_candidate_crop_and_features(normalized_sheet, diff_map, mask, det)
-                        strong_compact = (geo[1] >= 0.45 and geo[2] >= 0.70 and geo[5] >= 0.22)
+                        if det["category"] == "small":
+                            strong_compact = (geo[1] >= 0.45 and geo[2] >= 0.70 and geo[5] >= 0.14)
+                        elif det["category"] == "large" and raw_peak >= 55:
+                            strong_compact = (geo[1] >= 0.35 and geo[5] >= 0.20)
                     if prob < thresh and not strong_compact:
                         det["category"] = "debris"
                     elif det["category"] == "small":
