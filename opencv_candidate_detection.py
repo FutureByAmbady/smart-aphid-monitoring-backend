@@ -479,9 +479,9 @@ def normalize_sheet_illumination(
         gray.astype(np.uint8),
         _CLASSICAL_CONFIG["median_blur_kernel"],
     ).astype(np.float32)
-    # Smoothly ramp gain from 1.0 in dark border regions (<=65) to avoid creating step edges.
-    weight = np.clip((bg_gray - 65.0) / 30.0, 0.0, 1.0)
-    raw_gain = np.clip(target_bg_gray / np.maximum(bg_gray, 65.0), 0.75, 2.0)
+    # Smoothly ramp gain from 1.0 in very dark border regions (<=40) to avoid creating step edges.
+    weight = np.clip((bg_gray - 40.0) / 30.0, 0.0, 1.0)
+    raw_gain = np.clip(target_bg_gray / np.maximum(bg_gray, 40.0), 0.75, 2.4)
     gain = 1.0 + weight * (raw_gain - 1.0)
     return np.clip(sheet_bgr.astype(np.float32) * gain[:, :, None], 0, 255).astype(np.uint8)
 
@@ -522,7 +522,11 @@ def run_classical_opencv_detection(
 
     avg_confidence = 0.0
     if crop_classifier_enabled():
-        confirmed = [d for d in detections if d["category"] in ("large", "small")]
+        confirmed = [
+            d for d in detections
+            if d["category"] in ("large", "small")
+            or (d["category"] == "tiny" and d["area_px"] >= 30)
+        ]
         if confirmed:
             gray = cv2.cvtColor(normalized_sheet, cv2.COLOR_BGR2GRAY)
             bg = cv2.medianBlur(gray, _CLASSICAL_CONFIG["median_blur_kernel"])
@@ -533,12 +537,21 @@ def run_classical_opencv_detection(
                 kept_probs = []
                 for det, prob in zip(confirmed, probs):
                     det["insect_probability"] = round(prob, 3)
+                    if det["category"] == "tiny":
+                        if prob >= 0.85:
+                            det["category"] = "small"
+                            kept_probs.append(prob)
+                        continue
                     raw_peak = det.get("raw_peak_diff", 0)
+                    norm_peak = int(diff_map[det["y0"] : det["y1"] + 1, det["x0"] : det["x1"] + 1].max())
                     strong_compact = False
-                    if prob < thresh and raw_peak >= 48:
+                    if prob < thresh and (raw_peak >= 46 or norm_peak >= 56):
                         _, geo = extract_candidate_crop_and_features(normalized_sheet, diff_map, mask, det)
                         if det["category"] == "small":
-                            strong_compact = (geo[1] >= 0.45 and geo[2] >= 0.70 and geo[5] >= 0.14)
+                            strong_compact = (
+                                (geo[1] >= 0.45 and geo[2] >= 0.70 and geo[5] >= 0.14)
+                                or (norm_peak >= 56 and raw_peak >= 35 and geo[1] >= 0.45 and geo[3] >= 0.22)
+                            )
                         elif det["category"] == "large" and raw_peak >= 55:
                             strong_compact = (geo[1] >= 0.35 and geo[5] >= 0.20)
                     if prob < thresh and not strong_compact:
