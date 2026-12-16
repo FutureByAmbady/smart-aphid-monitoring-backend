@@ -116,9 +116,10 @@ def _trim_sheet_side_background(sheet: np.ndarray) -> np.ndarray:
     if yellow_columns.size == 0:
         raise ValueError("Could not isolate yellow-sheet side boundaries")
 
-    left = int(yellow_columns[0])
-    right = int(yellow_columns[-1]) + 1
-    max_trim = int(width * 0.05)
+    edge_pad = max(8, int(width * 0.015))
+    left = min(width - 1, int(yellow_columns[0]) + edge_pad)
+    right = max(left + 1, int(yellow_columns[-1]) + 1 - edge_pad)
+    max_trim = int(width * 0.05) + edge_pad
     if (
         left > max_trim
         or width - right > max_trim
